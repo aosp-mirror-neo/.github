@@ -401,3 +401,8 @@
 2026-03-31T20:22:54.5190227Z ##[endgroup]
 
 /platform_prebuilts_rust-toolchain_darwin
+/platform_packages_modules_NpuManager
+/platform_tools_mainline
+/platform_prebuilts_dokka-devsite-plugin
+/platform_packages_services_display_safety
+/platform_prebuilts_androidx_javascript-for-kotlin
