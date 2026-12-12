@@ -10,7 +10,6 @@ on:
     #     default: ''
   schedule:
     - cron: '2 13 * * *'
-  push:
 
 concurrency:
   group: sync
