@@ -406,3 +406,11 @@
 /platform_prebuilts_dokka-devsite-plugin
 /platform_packages_services_display_safety
 /platform_prebuilts_androidx_javascript-for-kotlin
+/toolchain_prebuilts_ndk_r30
+/kernel_prebuilts_5.10_arm64
+/platform_prebuilts_rust-toolchain_linux-arm64
+/platform_prebuilts_rust-toolchain_linux-musl-arm64
+/platform_prebuilts_asuite
+/toolchain_prebuilts_ndk-darwin_r30
+/platform_external_noto-fonts
+/device_google_pantah-kernel
