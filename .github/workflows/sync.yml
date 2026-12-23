@@ -187,7 +187,13 @@ jobs:
               }
               {
                 ref = (input == "refname") ? $0 : $2
-                if (matches(ref) == (action == "keep")) print (input == "refname" ? ref : $0)
+                peeled = (ref ~ /\^\{\}$/)
+                matchref = ref
+                # ls-remote also lists peeled annotated tags ("refs/tags/v1^{}"): match them by tag name
+                sub(/\^\{\}$/, "", matchref)
+                # ... and never hand the peeled form to git as a negative refspec
+                if (action == "keep" && input == "lsremote" && peeled) next
+                if (matches(matchref) == (action == "keep")) print (input == "refname" ? ref : $0)
               }
             '
           }
