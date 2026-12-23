@@ -1,0 +1,18 @@
+# Ref-level skip list for the Sync workflow (.github/workflows/sync.yml).
+#
+# One entry per line, space separated:
+#
+#     <mirror repo name> <refname>
+#
+#   <mirror repo name>  AOSP repository path with '/' replaced by '_'
+#                       (same name as in skip.list), e.g. device_google_bluejay-kernel
+#   <refname>           Full ref name, e.g. refs/heads/main or refs/tags/android-14.0.0_r1
+#                       A trailing '*' is a prefix glob, e.g. refs/tags/android-14*
+#
+# Anything after the refname is treated as a comment, so the sync job appends
+# auto-collected failures as:
+#
+#     device_google_bluejay-kernel refs/heads/main # auto: push failed (2026-01-01)
+#
+# Skipped refs are not fetched and are removed from the mirror repository if they
+# were mirrored before. Repo-level exclusion lives in skip.list ('/repo').
