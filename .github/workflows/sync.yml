@@ -108,9 +108,11 @@ jobs:
           # '#' starts a comment line, and anything after the refname is ignored (inline comment).
           # Repo-level exclusion stays in skip.list ('/repo').
           SKIP_REFS_FILE="$REPO_DIR/skip-refs.list"
-          # A repo that fails on this many refs is treated as a repo-level failure instead
-          # (so a broken token / broken network can't poison the ref list).
-          MAX_FAILED_REFS_PER_REPO=5
+          # Push errors that mean "this ref can never be pushed" (a smaller batch cannot
+          # help). Deliberately only content errors: anything else (HTTP 5xx, RPC failed,
+          # remote hung up, auth, rulesets) is a repo/infra problem and must never end up
+          # in skip-refs.list.
+          PERMANENT_PUSH_ERROR_RE="exceeds GitHub's file size limit|Large files detected|GH001"
           MAX_JOBS=15
           LAST_UPDATE=$(date +%s)
 
@@ -295,6 +297,8 @@ jobs:
               log "Failed to push, fallback"
               BRANCHES=$(git for-each-ref --sort=committerdate --format='%(refname:lstrip=2)' refs/heads/)
               FAILED_REFS=()
+              SYSTEMIC_FAILURE=0
+              PUSH_LOG=$(mktemp)
 
               for CURRENT_BRANCH in $BRANCHES; do
                 log "=== Processing branch: $CURRENT_BRANCH ==="
@@ -302,6 +306,7 @@ jobs:
                 BATCH=0
                 MAX_BATCH=100000
                 MIN_BATCH=1
+                TRANSIENT_RETRY=0
 
                 TOTAL_ORIG=$(git rev-list --count "refs/heads/$CURRENT_BRANCH")
                 PROCESSED=0
@@ -336,7 +341,8 @@ jobs:
 
                   log "--- Attempting: $CURRENT_TRY commits (Progress (approx): $PROCESSED/$TOTAL_ORIG) ---"
 
-                  if git push mirror "$TARGET_REV:refs/heads/$CURRENT_BRANCH"; then
+                  if git push mirror "$TARGET_REV:refs/heads/$CURRENT_BRANCH" > "$PUSH_LOG" 2>&1; then
+                    cat "$PUSH_LOG"
                     log ">> Success."
 
                     PROCESSED=$((PROCESSED + CURRENT_TRY))
@@ -350,7 +356,14 @@ jobs:
 
                     log ">> Increasing batch size to $BATCH for next step."
                   else
+                    cat "$PUSH_LOG"
                     log ">> Failed! Reducing batch size..."
+
+                    if grep -qE "$PERMANENT_PUSH_ERROR_RE" "$PUSH_LOG"; then
+                      log ">> Permanent push error on this branch (see above). Retrying cannot help."
+                      FAILED_REFS+=("refs/heads/$CURRENT_BRANCH")
+                      break
+                    fi
 
                     if [ "$BATCH" -eq 0 ]; then
                       BATCH=$((CURRENT_TRY / 2))
@@ -368,13 +381,16 @@ jobs:
 
                     if [ $BATCH -lt $MIN_BATCH ]; then
                       if [ $CURRENT_TRY -eq 1 ]; then
-                        log "Fatal: Single commit push failed. Check for large files or remote limits."
-                        FAILED_REFS+=("refs/heads/$CURRENT_BRANCH")
-                        if [ "${#FAILED_REFS[@]}" -ge "$MAX_FAILED_REFS_PER_REPO" ]; then
-                          log "Too many failed refs (${#FAILED_REFS[@]} >= $MAX_FAILED_REFS_PER_REPO). Treating as a repo-level failure."
-                          return 1
+                        if [ "$TRANSIENT_RETRY" -lt 2 ]; then
+                          TRANSIENT_RETRY=$((TRANSIENT_RETRY + 1))
+                          log ">> Single commit push failed with a transient error. Retrying in 15s ($TRANSIENT_RETRY/2)"
+                          BATCH=$MIN_BATCH
+                          sleep 15
+                          continue
                         fi
-                        break
+                        log "Fatal: Single commit push failed with a transient error (see above). Not recording it as a failed ref; aborting this repo."
+                        SYSTEMIC_FAILURE=1
+                        break 2
                       fi
                       BATCH=$MIN_BATCH
                     fi
@@ -383,6 +399,7 @@ jobs:
                   fi
                 done
               done
+              rm -f "$PUSH_LOG"
 
               if [ "${#FAILED_REFS[@]}" -gt 0 ]; then
                 for ref in "${FAILED_REFS[@]}"; do
@@ -399,7 +416,7 @@ jobs:
               if [ "$ret" -ne 0 ]; then
                 log "Final mirror push failed (non-branch refs, e.g. tags, could not be pushed)"
               fi
-              if [ "${#FAILED_REFS[@]}" -gt 0 ] || [ "$ret" -ne 0 ]; then
+              if [ "${#FAILED_REFS[@]}" -gt 0 ] || [ "$ret" -ne 0 ] || [ "$SYSTEMIC_FAILURE" -eq 1 ]; then
                 return 1
               fi
             fi
