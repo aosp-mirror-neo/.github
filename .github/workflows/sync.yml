@@ -488,6 +488,7 @@ jobs:
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -600,13 +601,37 @@ jobs:
           EOF
           )
 
-          PR=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          # GITHUB_TOKEN cannot create a pull request unless the organization allows
+          # "GitHub Actions to create and approve pull requests"; the GitHub App can if it
+          # has "Pull requests: Read and write" on the installation. Try both, and fail
+          # loudly (do not swallow it) when neither may open a PR.
+          PR_TOKEN="$GH_TOKEN"
+          function pr_number() {
+            GH_TOKEN="$PR_TOKEN" gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" \
+              --state open --json number --jq '.[0].number // empty'
+          }
+          function create_pr() {
+            GH_TOKEN="$1" gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \
+              --title "skip-refs: skip failed refs ($DATE)" --body "$BODY"
+          }
+
+          PR=$(pr_number)  # another job may have created it already
           if [ -z "$PR" ]; then
-            # another job may create the PR at the same moment
-            gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \
-              --title "skip-refs: skip failed refs ($DATE)" --body "$BODY" || \
-              PR=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+            CREATED=0
+            if create_pr "$GH_TOKEN" 2> pr-create.err; then
+              CREATED=1
+            elif [ -n "${APP_TOKEN:-}" ] && create_pr "$APP_TOKEN" 2>> pr-create.err; then
+              PR_TOKEN="$APP_TOKEN"
+              CREATED=1
+              echo "Pull request created with the GitHub App token"
+            fi
+            cat pr-create.err
+            PR=$(pr_number)
+            if [ "$CREATED" -eq 0 ] && [ -z "$PR" ]; then
+              echo "::error::Could not open the pull request (see error above). Either give the GitHub App 'Pull requests: Read and write' (installation permission) or enable 'Allow GitHub Actions to create and approve pull requests' in the organization's Actions settings."
+              exit 1
+            fi
           fi
-          if [ -n "${PR:-}" ]; then
-            gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --body "$BODY"
+          if [ -n "$PR" ]; then
+            GH_TOKEN="$PR_TOKEN" gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --body "$BODY"
           fi
