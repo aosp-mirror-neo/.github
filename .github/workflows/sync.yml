@@ -531,7 +531,10 @@ jobs:
           # Matrix jobs finish around the same time and all append to the same branch, so
           # build on the current branch tip and retry when another job pushed in between.
           for attempt in 1 2 3 4 5 6; do
-            git fetch -q origin
+            # --prune: when the PR was merged, GitHub deletes the branch, and a stale
+            # remote-tracking ref would make the lease below expect a sha that no longer
+            # exists (every push then fails with "stale info").
+            git fetch -q --prune origin
             if git rev-parse -q --verify "refs/remotes/origin/$BRANCH" >/dev/null; then
               LEASE="--force-with-lease=refs/heads/$BRANCH:$(git rev-parse "refs/remotes/origin/$BRANCH")"
               if git merge-base --is-ancestor origin/main "refs/remotes/origin/$BRANCH"; then
