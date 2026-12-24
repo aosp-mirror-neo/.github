@@ -17,11 +17,13 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
+          set +e
           out=$(gh api -X POST "repos/$GITHUB_REPOSITORY/pulls" -f title=probe -f head=probe-nonexistent-head -f base=main 2>&1); echo "app-token-exit=$?"; echo "$out" | head -5
       - name: Probe with GITHUB_TOKEN
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set +e
           out=$(gh api -X POST "repos/$GITHUB_REPOSITORY/pulls" -f title=probe -f head=probe-nonexistent-head -f base=main 2>&1); echo "github-token-exit=$?"; echo "$out" | head -5
       - name: App token permissions
         env:
