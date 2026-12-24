@@ -62,8 +62,6 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-          # need the full history to rebase the auto-PR branch on origin/main
-          fetch-depth: 0
 
       # - uses: jlumbroso/free-disk-space@main
       #   with:
@@ -485,12 +483,16 @@ jobs:
           PRIVATE_KEY: ${{ secrets.PRIVATE_KEY }}
           INSTALLATION_ID: ${{ secrets.INSTALLATION_ID }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          JOB_INDEX: ${{ strategy.job-index }}
         run: |
           set -euo pipefail
 
           # Every matrix job owns a disjoint set of repos, so each job opens/updates the PR
-          # for the refs its own repos failed on.
-          BRANCH=auto/skip-failed-refs
+          # for the refs its own repos failed on. The branch name carries run+attempt+job so
+          # branches are never shared, force-pushed, or reused after a merge deletes them.
+          BRANCH="auto/skip-failed-refs/${RUN_ID}-${RUN_ATTEMPT}-${JOB_INDEX}"
 
           sort -u /mnt/failed-refs 2>/dev/null | grep -E '^[^[:space:]]+[[:space:]]+refs/[^[:space:]]+$' > failed-refs.sorted || true
           echo "Failed refs in this job: $(wc -l < failed-refs.sorted)"
@@ -526,77 +528,40 @@ jobs:
           }
 
           DATE=$(date -u +%Y-%m-%d)
-          PUSHED=0
+          git fetch -q origin
+          # Unique branch per job execution: nothing is force-pushed, no two jobs touch the
+          # same branch, and a branch auto-deleted after its PR is merged is never reused.
+          git checkout -q -B "$BRANCH" origin/main
+
           NEW=()
-          # Matrix jobs finish around the same time and all append to the same branch, so
-          # build on the current branch tip and retry when another job pushed in between.
-          for attempt in 1 2 3 4 5 6; do
-            # --prune: when the PR was merged, GitHub deletes the branch, and a stale
-            # remote-tracking ref would make the lease below expect a sha that no longer
-            # exists (every push then fails with "stale info").
-            git fetch -q --prune origin
-            if git rev-parse -q --verify "refs/remotes/origin/$BRANCH" >/dev/null; then
-              LEASE="--force-with-lease=refs/heads/$BRANCH:$(git rev-parse "refs/remotes/origin/$BRANCH")"
-              if git merge-base --is-ancestor origin/main "refs/remotes/origin/$BRANCH"; then
-                git checkout -q -B "$BRANCH" "refs/remotes/origin/$BRANCH"
-              else
-                # branch left over from an already merged (or closed) PR: rebuild from main
-                git checkout -q -B "$BRANCH" origin/main
-              fi
+          while read -r line; do
+            [ -z "$line" ] && continue
+            repo="${line%%[[:space:]]*}"
+            ref="${line##*[[:space:]]}"
+            if is_listed "$repo" "$ref"; then
+              echo "already in skip-refs.list: $repo $ref"
             else
-              LEASE="--force-with-lease=refs/heads/$BRANCH:"
-              git checkout -q -B "$BRANCH" origin/main
+              NEW+=("$repo $ref")
             fi
+          done < failed-refs.sorted
 
-            NEW=()
-            while read -r line; do
-              [ -z "$line" ] && continue
-              repo="${line%%[[:space:]]*}"
-              ref="${line##*[[:space:]]}"
-              if is_listed "$repo" "$ref"; then
-                echo "already listed: $repo $ref"
-              else
-                NEW+=("$repo $ref")
-              fi
-            done < failed-refs.sorted
-
-            if [ "${#NEW[@]}" -eq 0 ]; then
-              echo "All failed refs are already on $BRANCH"
-              break
-            fi
-
-            for entry in "${NEW[@]}"; do
-              echo "$entry # auto: push failed ($DATE)"
-            done >> skip-refs.list
-            git add skip-refs.list
-            git commit -q -m "skip-refs: skip failed refs ($DATE)"
-            if git push -q origin "HEAD:refs/heads/$BRANCH" $LEASE; then
-              PUSHED=1
-              break
-            fi
-            echo "Push rejected (concurrent update?). Retrying (attempt $attempt)"
-            sleep $(( RANDOM % 5 + 2 ))
-          done
-          if [ "$PUSHED" -ne 1 ] && [ "${#NEW[@]}" -ne 0 ]; then
-            echo "Failed to push $BRANCH"
-            exit 1
+          if [ "${#NEW[@]}" -eq 0 ]; then
+            echo "All failed refs are already in skip-refs.list. Nothing to do."
+            exit 0
           fi
 
-          # The PR body lists everything the branch adds to skip-refs.list, so it stays
-          # correct no matter which job appended last.
-          git show origin/main:skip-refs.list > main-skip-refs.list 2>/dev/null || : > main-skip-refs.list
-          mapfile -t ENTRIES < <(awk 'NR==FNR { if ($0 !~ /^#/ && NF >= 2) seen[$1 " " $2] = 1; next }
-                                      /^#/ || NF < 2 { next }
-                                      { e = $1 " " $2; if (!(e in seen)) print e }' main-skip-refs.list skip-refs.list)
-          ENTRY_LINES=""
-          if [ "${#ENTRIES[@]}" -gt 0 ]; then
-            ENTRY_LINES=$(printf -- '- `%s`\n' "${ENTRIES[@]}")
-          fi
+          for entry in "${NEW[@]}"; do
+            echo "$entry # auto: push failed ($DATE)"
+          done >> skip-refs.list
+          git add skip-refs.list
+          git commit -q -m "skip-refs: skip failed refs ($DATE)"
+          git push -q origin "HEAD:refs/heads/$BRANCH"
 
           BODY=$(cat <<EOF
           Auto-collected refs that failed to push during the sync run: $RUN_URL
 
-          $ENTRY_LINES
+          $(printf -- '- `%s`\n' "${NEW[@]}")
+
           Merging this PR adds them to \`skip-refs.list\`, so future syncs exclude those refs
           (they are also dropped from the mirror repository).
           Only refs that failed even as a single commit push are listed. If a failure was
@@ -604,25 +569,13 @@ jobs:
           EOF
           )
 
-          # The GitHub App needs "Pull requests: Read and write" for this; fail loudly if it
-          # cannot open the PR (do not swallow the error like before).
-          function pr_number() {
-            gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open \
-              --json number --jq '.[0].number // empty'
-          }
-
-          PR=$(pr_number)  # another job may have created it already
-          if [ -z "$PR" ]; then
-            if ! gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \
-              --title "skip-refs: skip failed refs ($DATE)" --body "$BODY"; then
-              # another job may create the PR at the same moment
-              PR=$(pr_number)
-              if [ -z "$PR" ]; then
-                echo "::error::Could not open the pull request (see error above). The GitHub App installation needs 'Pull requests: Read and write'."
-                exit 1
-              fi
-            fi
-          fi
-          if [ -n "$PR" ]; then
-            gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --body "$BODY"
+          EXISTING_PR=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING_PR" ]; then
+            echo "Pull request #$EXISTING_PR already exists for $BRANCH"
+          else
+            gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \
+              --title "skip-refs: skip failed refs ($DATE, run $RUN_ID job $JOB_INDEX)" --body "$BODY" || {
+              echo "::error::Could not open the pull request (see error above). The GitHub App installation needs 'Pull requests: Read and write'."
+              exit 1
+            }
           fi
