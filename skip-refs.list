@@ -806,3 +806,4 @@ platform_frameworks_base refs/heads/temp-android16-plus # auto: push failed (202
 platform_frameworks_base refs/heads/temp-stage-release-aq2 # auto: push failed (2026-12-30)
 platform_frameworks_base refs/heads/android17-qpr2-release # auto: push failed (2026-12-30)
 platform_frameworks_base refs/heads/temp-android16-plus2 # auto: push failed (2026-12-30)
+platform_tools_gpu refs/heads/studio-master-dev # auto: push failed (2026-12-30)
