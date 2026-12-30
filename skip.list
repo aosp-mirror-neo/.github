@@ -1,5 +1,4 @@
 /platform_prebuilts_eclipse-build-deps
-/platform_external_angle
 /platform_prebuilts_jdk_jdk25
 /platform_external_eclipse-basebuilder
 /toolchain_prebuilts_ndk-darwin_r23
@@ -27,13 +26,11 @@
 /platform_prebuilts_androidx_external
 /device_google_crosshatch-kernel
 /kernel_prebuilts_6.1_arm64
-/platform_development
 /platform_external_adt-infra
 /platform_prebuilts_rust-toolchain_windows-x86
 /platform_prebuilts_tools
 /toolchain_prebuilts_ndk_r24
 /platform_prebuilts_android-emulator-build_qt
-/platform_media_cts
 /platform_tools_adt_idea
 /platform_prebuilts_sdk
 /platform_prebuilts_eclipse
@@ -46,8 +43,6 @@
 /kernel_prebuilts_mainline_arm64
 /platform_tools_dexter
 /platform_packages_modules_ArtPrebuilt
-/platform_system_unwinding
-/platform_external_deqp
 /platform_frameworks_support
 /platform_prebuilts_rust-toolchain_linux-x86
 /device_google_bonito-kernel
@@ -58,7 +53,6 @@
 /platform_tools_external_gradle
 /device_lge_hammerhead-kernel
 /platform_prebuilts_fuchsia_sdk
-/platform_external_qt
 
 /platform_external_chromium_org_third_party_eyesfree_src_android_java_src_com_googlecode_eyesfree_braille
 2026-03-29T05:40:57.4016444Z ##[group]platform_external_chromium_org_third_party_eyesfree_src_android_java_src_com_googlecode_eyesfree_braille
@@ -80,8 +74,6 @@
 /toolchain_prebuilts_ndk-darwin_r27
 /trusty_prebuilts_aosp
 /platform_prebuilts_runtime
-/platform_tools_gpu
-/platform_packages_services_Car
 /toolchain_android_rust
 /platform_prebuilts_boot-artifacts
 /platform_prebuilts_jdk_jdk17
@@ -384,7 +376,6 @@
 
 /platform_prebuilts_rust-toolchain_darwin
 /platform_packages_modules_NpuManager
-/platform_tools_mainline
 /platform_prebuilts_dokka-devsite-plugin
 /platform_packages_services_display_safety
 /platform_prebuilts_androidx_javascript-for-kotlin
